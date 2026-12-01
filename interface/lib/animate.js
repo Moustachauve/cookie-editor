@@ -1,6 +1,15 @@
 const activeSlideAnimations = new WeakMap();
-const lastSlideHeights = new WeakMap();
 const activePageAnimations = new WeakMap();
+
+/**
+ * Cancels a Web Animation without firing its completion or cancel handlers.
+ * @param {Animation} animation Animation instance to stop.
+ */
+function cancelAnimation(animation) {
+  animation.onfinish = null;
+  animation.oncancel = null;
+  animation.cancel();
+}
 
 /**
  * Handles the different animations used in the interface.
@@ -14,123 +23,64 @@ export class Animate {
    */
   static toggleSlide(el, callback = null) {
     const active = activeSlideAnimations.get(el);
-    const expanding = active ? !active.expanding : this.isHidden(el);
-    const startHeight = this.isHidden(el) ? 0 : el.offsetHeight;
+    const hidden = this.isHidden(el);
+    const expanding = active ? !active.expanding : hidden;
+    const startHeight = hidden ? 0 : el.offsetHeight;
 
     if (active) {
-      active.animation.onfinish = null;
-      active.animation.oncancel = null;
-      active.animation.cancel();
+      cancelAnimation(active.animation);
       activeSlideAnimations.delete(el);
     }
 
-    if (expanding) {
-      if (this.isHidden(el)) {
-        el.style.display = 'flex';
-        if (el.style.maxHeight) {
-          el.style.maxHeight = '';
-        }
-      }
-
-      const endHeight = el.offsetHeight;
-      lastSlideHeights.set(el, endHeight);
-
-      if (!this.shouldAnimate(el) || startHeight === endHeight) {
-        if (callback) {
-          callback();
-        }
-        return;
-      }
-
-      const animation = el.animate(
-        [
-          { height: `${startHeight}px`, overflowY: 'hidden' },
-          { height: `${endHeight}px`, overflowY: 'hidden' },
-        ],
-        {
-          duration: 250,
-          easing: 'ease-in-out',
-        }
-      );
-
-      activeSlideAnimations.set(el, { animation, expanding: true });
-      animation.onfinish = () => {
-        activeSlideAnimations.delete(el);
-        lastSlideHeights.set(el, el.offsetHeight);
-        if (callback) {
-          callback();
-        }
-      };
-      animation.oncancel = () => {
-        activeSlideAnimations.delete(el);
-      };
-      return;
+    if (expanding && hidden) {
+      el.style.display = 'flex';
     }
 
-    lastSlideHeights.set(el, 0);
-    const finishCollapse = () => {
-      el.style.display = 'none';
-      if (callback) {
-        callback();
+    const endHeight = expanding ? el.offsetHeight : 0;
+    this.animateSlide(el, startHeight, endHeight, expanding, () => {
+      if (!expanding) {
+        el.style.display = 'none';
       }
-    };
-
-    if (!this.shouldAnimate(el) || startHeight === 0) {
-      finishCollapse();
-      return;
-    }
-
-    const animation = el.animate(
-      [
-        { height: `${startHeight}px`, overflowY: 'hidden' },
-        { height: '0px', overflowY: 'hidden' },
-      ],
-      {
-        duration: 250,
-        easing: 'ease-in-out',
-      }
-    );
-
-    activeSlideAnimations.set(el, { animation, expanding: false });
-    animation.onfinish = () => {
-      activeSlideAnimations.delete(el);
-      finishCollapse();
-    };
-    animation.oncancel = () => {
-      activeSlideAnimations.delete(el);
-    };
+      callback?.();
+    });
   }
 
   /**
    * Animates the change of size of an expanded slide element.
    * @param {Element} el Slide element to recalculate the size.
-   * @param {?function} [callback=null] Called after the animation is done.
-   * @param {?number} [startHeight=null] Optional height in pixels measured
-   *     before the DOM content change.
+   * @param {?function} callback Called after the animation is done.
+   * @param {number} startHeight Height in pixels measured before the DOM
+   *     content change.
    */
-  static resizeSlide(el, callback = null, startHeight = null) {
+  static resizeSlide(el, callback, startHeight) {
     const active = activeSlideAnimations.get(el);
-    const fromHeight =
-      startHeight !== null
-        ? startHeight
-        : active
-          ? el.offsetHeight
-          : (lastSlideHeights.get(el) ?? el.offsetHeight);
+    if (active && !active.expanding) {
+      callback?.();
+      return;
+    }
 
+    const fromHeight = active ? el.offsetHeight : startHeight;
     if (active) {
-      active.animation.onfinish = null;
-      active.animation.oncancel = null;
-      active.animation.cancel();
+      cancelAnimation(active.animation);
       activeSlideAnimations.delete(el);
     }
 
-    const toHeight = el.offsetHeight;
-    lastSlideHeights.set(el, toHeight);
+    this.animateSlide(el, fromHeight, el.offsetHeight, true, () => {
+      callback?.();
+    });
+  }
 
+  /**
+   * Runs a vertical height animation on a slide element.
+   * @param {Element} el Element to animate.
+   * @param {number} fromHeight Starting height in pixels.
+   * @param {number} toHeight Target height in pixels.
+   * @param {boolean} expanding Whether the element is expanding.
+   * @param {function} onDone Callback invoked when the animation completes.
+   */
+  static animateSlide(el, fromHeight, toHeight, expanding, onDone) {
     if (!this.shouldAnimate(el) || fromHeight === toHeight) {
-      if (callback) {
-        callback();
-      }
+      onDone();
       return;
     }
 
@@ -139,19 +89,13 @@ export class Animate {
         { height: `${fromHeight}px`, overflowY: 'hidden' },
         { height: `${toHeight}px`, overflowY: 'hidden' },
       ],
-      {
-        duration: 250,
-        easing: 'ease-in-out',
-      }
+      { duration: 250, easing: 'ease-in-out' }
     );
 
-    activeSlideAnimations.set(el, { animation, expanding: true });
+    activeSlideAnimations.set(el, { animation, expanding });
     animation.onfinish = () => {
       activeSlideAnimations.delete(el);
-      lastSlideHeights.set(el, el.offsetHeight);
-      if (callback) {
-        callback();
-      }
+      onDone();
     };
     animation.oncancel = () => {
       activeSlideAnimations.delete(el);
@@ -180,24 +124,16 @@ export class Animate {
   ) {
     const active = activePageAnimations.get(container);
     if (active) {
-      active.animations.forEach(anim => {
-        anim.onfinish = null;
-        anim.oncancel = null;
-        anim.cancel();
-      });
+      active.animations.forEach(cancelAnimation);
       active.cleanup();
       activePageAnimations.delete(container);
       oldPage = container.firstElementChild;
     }
 
     if (!animationsEnabled || !this.shouldAnimate(container)) {
-      if (oldPage) {
-        oldPage.remove();
-      }
+      oldPage?.remove();
       container.appendChild(newPage);
-      if (callback) {
-        callback();
-      }
+      callback?.();
       return;
     }
 
@@ -209,8 +145,7 @@ export class Animate {
     container.style.pointerEvents = 'none';
     container.style.position = 'relative';
     container.style.contain = 'layout paint';
-    container.style.overflowX = 'clip';
-    container.style.overflowY = 'clip';
+    container.style.overflow = 'hidden';
 
     if (oldPage) {
       oldPage.style.position = 'absolute';
@@ -254,26 +189,28 @@ export class Animate {
     animations.push(primaryAnimation);
 
     if (window.isPopup) {
-      const startHeight = Math.min(oldPageHeight, 400);
+      const maxHeight =
+        parseFloat(window.getComputedStyle(container).maxHeight) || Infinity;
+      const startHeight = Math.min(oldPageHeight, maxHeight);
       const endHeight = Math.min(
         Math.max(newPage.offsetHeight, container.offsetHeight),
-        400
+        maxHeight
       );
-      animations.push(
-        container.animate(
-          [{ height: `${startHeight}px` }, { height: `${endHeight}px` }],
-          timing
-        )
-      );
+      if (startHeight !== endHeight) {
+        animations.push(
+          container.animate(
+            [{ height: `${startHeight}px` }, { height: `${endHeight}px` }],
+            timing
+          )
+        );
+      }
     }
 
     const cleanup = () => {
       container.style.pointerEvents = '';
       container.style.position = '';
       container.style.contain = '';
-      container.style.height = '';
-      container.style.overflowX = '';
-      container.style.overflowY = 'auto';
+      container.style.overflow = '';
       if (oldPage) {
         oldPage.style.position = '';
         oldPage.style.top = '';
@@ -287,12 +224,11 @@ export class Animate {
     primaryAnimation.onfinish = () => {
       activePageAnimations.delete(container);
       cleanup();
-      if (callback) {
-        callback();
-      }
+      callback?.();
     };
     primaryAnimation.oncancel = () => {
       activePageAnimations.delete(container);
+      cleanup();
     };
   }
 
@@ -304,19 +240,10 @@ export class Animate {
    * @return {boolean} True if animations should run.
    */
   static shouldAnimate(el = document.body) {
-    if (!el || typeof el.animate !== 'function') {
+    if (typeof el.animate !== 'function' || el.closest('.notransition')) {
       return false;
     }
-    if (
-      document.body?.classList.contains('notransition') ||
-      el.closest?.('.notransition')
-    ) {
-      return false;
-    }
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
-      return false;
-    }
-    return true;
+    return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   }
 
   /**
@@ -325,16 +252,9 @@ export class Animate {
    * @return {boolean} True if the element is hidden, otherwise false.
    */
   static isHidden(el) {
-    if (!el) {
-      return true;
-    }
-    if (
+    return (
       el.style.display === 'none' ||
       window.getComputedStyle(el).display === 'none'
-    ) {
-      return true;
-    }
-    const maxHeight = el.style.maxHeight.replace('px', '').replace('%', '');
-    return maxHeight === '0';
+    );
   }
 }

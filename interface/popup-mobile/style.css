@@ -38,9 +38,7 @@ body * {
 }
 
 .notransition .anim-value-changed,
-.notransition #cookie-container .anim-value-changed,
-.notransition .anim-success,
-.notransition #cookie-container .anim-success {
+.notransition .anim-success {
   animation: none !important;
 }
 
@@ -58,16 +56,11 @@ body * {
   *,
   *::before,
   *::after {
-    -webkit-transition: none !important;
-    -moz-transition: none !important;
-    -o-transition: none !important;
     transition: none !important;
   }
 
   .anim-value-changed,
-  #cookie-container .anim-value-changed,
-  .anim-success,
-  #cookie-container .anim-success {
+  .anim-success {
     animation: none !important;
   }
 

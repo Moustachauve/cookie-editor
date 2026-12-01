@@ -539,17 +539,14 @@ import { CookieHandlerPopup } from './cookieHandlerPopup.js';
       });
 
     notificationElement.addEventListener('animationend', e => {
-      if (e.target !== notificationElement) {
-        return;
-      }
-      if (notificationElement.classList.contains('fadeInUp')) {
+      if (
+        e.target !== notificationElement ||
+        notificationElement.classList.contains('fadeInUp')
+      ) {
         return;
       }
 
-      if (!notificationQueue.length) {
-        notificationElement.parentElement.style.display = 'none';
-      }
-      triggerNotification();
+      finishHideNotification();
     });
 
     document
@@ -659,9 +656,7 @@ import { CookieHandlerPopup } from './cookieHandlerPopup.js';
    */
   function showNoCookies() {
     // If on a different page (e.g: import page) - don't show the no-cookies message.
-    const pageTitle =
-      pageTitleContainer?.querySelector('h1')?.textContent ?? '';
-    if (pageTitle !== 'Cookie-Editor') {
+    if (!isOnCookieListPage()) {
       return;
     }
     cookiesListHtml = null;
@@ -669,7 +664,7 @@ import { CookieHandlerPopup } from './cookieHandlerPopup.js';
       .importNode(document.getElementById('tmp-empty').content, true)
       .querySelector('p');
     if (containerCookie.firstChild) {
-      if (containerCookie.firstChild.id === 'no-cookies') {
+      if (containerCookie.lastElementChild.id === 'no-cookies') {
         return;
       }
       disableButtons = true;
@@ -1025,9 +1020,7 @@ import { CookieHandlerPopup } from './cookieHandlerPopup.js';
    * @param {object} changeInfo
    */
   function onCookiesChanged(changeInfo) {
-    const pageTitle =
-      pageTitleContainer?.querySelector('h1')?.textContent ?? '';
-    if (pageTitle !== 'Cookie-Editor') {
+    if (!isOnCookieListPage()) {
       return;
     }
     if (!changeInfo) {
@@ -1213,11 +1206,18 @@ import { CookieHandlerPopup } from './cookieHandlerPopup.js';
       'none';
 
     if (!Animate.shouldAnimate(notificationElement)) {
-      if (!notificationQueue.length) {
-        notificationElement.parentElement.style.display = 'none';
-      }
-      triggerNotification();
+      finishHideNotification();
     }
+  }
+
+  /**
+   * Completes hiding the current notification and shows the next queued one.
+   */
+  function finishHideNotification() {
+    if (!notificationQueue.length) {
+      notificationElement.parentElement.style.display = 'none';
+    }
+    triggerNotification();
   }
 
   /**
@@ -1230,6 +1230,16 @@ import { CookieHandlerPopup } from './cookieHandlerPopup.js';
     }
 
     pageTitleContainer.querySelector('h1').textContent = title;
+  }
+
+  /**
+   * Returns whether the popup is currently showing the main cookie list view.
+   * @return {boolean} True if on the main cookie list page.
+   */
+  function isOnCookieListPage() {
+    return (
+      pageTitleContainer?.querySelector('h1')?.textContent === 'Cookie-Editor'
+    );
   }
 
   /**
