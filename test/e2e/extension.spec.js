@@ -537,7 +537,7 @@ test('Popup on HTTPS site with per-site permissions sees non-Secure cookies, new
   ).not.toBeChecked();
 });
 
-test('Popup runs slide and page transition animations smoothly when animations are enabled', async ({
+test('Popup page transition does not widen popup while animating', async ({
   testServerUrl,
   openPopup,
 }) => {
@@ -545,36 +545,38 @@ test('Popup runs slide and page transition animations smoothly when animations a
   await popup.setViewportSize({ width: 500, height: 600 });
   await expect(popup.locator('#no-cookies')).toBeVisible();
 
-  // Transition to Create Cookie page and verify container/document width never exceeds 500px mid-transition
-  await popup.locator('#create-cookie').click();
-  const widthsDuringTransition = await popup.evaluate(() => {
+  const transitionState = await popup.evaluate(() => {
+    document.getElementById('create-cookie').click();
     const container = document.getElementById('cookie-container');
     return {
+      activeAnimations: container.getAnimations({ subtree: true }).length,
       bodyClientWidth: document.body.clientWidth,
       bodyScrollWidth: document.body.scrollWidth,
       docScrollWidth: document.documentElement.scrollWidth,
       containerOffsetWidth: container.offsetWidth,
     };
   });
-  expect(widthsDuringTransition.containerOffsetWidth).toBe(
-    widthsDuringTransition.bodyClientWidth
+  expect(transitionState.activeAnimations).toBeGreaterThan(0);
+  expect(transitionState.containerOffsetWidth).toBe(
+    transitionState.bodyClientWidth
   );
-  expect(widthsDuringTransition.bodyScrollWidth).toBe(
-    widthsDuringTransition.bodyClientWidth
-  );
-  expect(widthsDuringTransition.docScrollWidth).toBe(
-    widthsDuringTransition.bodyClientWidth
-  );
-
+  expect(transitionState.bodyScrollWidth).toBe(transitionState.bodyClientWidth);
+  expect(transitionState.docScrollWidth).toBe(transitionState.bodyClientWidth);
   await expect(popup.locator('#name-create')).toBeVisible();
-  await popup.locator('#name-create').fill('animated_cookie');
-  await popup.locator('#value-create').fill('anim_val');
-  await popup.locator('#save-create-cookie').click();
+});
 
+test('Popup cookie drawer and advanced toggle animate and settle', async ({
+  context,
+  testServerUrl,
+  openPopup,
+}) => {
+  await context.addCookies([
+    { name: 'animated_cookie', value: 'anim_val', url: `${testServerUrl}/` },
+  ]);
+  const popup = await openPopup(`${testServerUrl}/`);
   const cookieRow = popup.locator('li.cookie[data-name="animated_cookie"]');
   await expect(cookieRow).toBeVisible();
 
-  // Expand cookie row, toggle Show/Hide Advanced, and collapse row
   const header = cookieRow.locator('.header');
   const expando = cookieRow.locator('.expando');
   const advancedToggle = cookieRow.locator('button.advanced-toggle');
@@ -596,7 +598,6 @@ test('Popup runs slide and page transition animations smoothly when animations a
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   await expect(expando).toBeHidden();
 
-  // Delete cookie with slide-up animation and verify empty state appears
   await cookieRow.locator('.header button.delete').click();
   await expect(popup.locator('#no-cookies')).toBeVisible();
 });

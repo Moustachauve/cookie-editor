@@ -2,6 +2,8 @@ import { Animate } from './animate.js';
 import { GUID } from './guid.js';
 import { ExtraInfos } from './options/extraInfos.js';
 
+const activeClassAnimations = new WeakMap();
+
 /**
  * Helper class to display a cookie.
  */
@@ -420,14 +422,19 @@ export class Cookie {
     }
 
     this.isRemoving = true;
-    Animate.toggleSlide(this.baseHtml, () => {
+    const finishRemove = () => {
       this.baseHtml.remove();
       this.baseHtml = null;
       this.isRemoving = false;
-      if (callback) {
-        callback();
-      }
-    });
+      callback?.();
+    };
+
+    if (Animate.isHidden(this.baseHtml)) {
+      finishRemove();
+      return;
+    }
+
+    Animate.toggleSlide(this.baseHtml, finishRemove);
   }
 
   /**
@@ -461,20 +468,24 @@ export class Cookie {
    * @param {string} className CSS animation class name.
    */
   triggerClassAnimation(node, className) {
-    if (!node) {
+    activeClassAnimations.get(node)?.();
+    if (!Animate.shouldAnimate(node)) {
       return;
     }
-    node.classList.remove(className);
-    setTimeout(() => {
-      node.classList.add(className);
-      node.addEventListener(
-        'animationend',
-        () => {
-          node.classList.remove(className);
-        },
-        { once: true }
-      );
-    }, 20);
+    void node.offsetWidth;
+    node.classList.add(className);
+    const cleanup = () => {
+      node.classList.remove(className);
+      node.removeEventListener('animationend', onEnd);
+      activeClassAnimations.delete(node);
+    };
+    const onEnd = e => {
+      if (e.target === node) {
+        cleanup();
+      }
+    };
+    activeClassAnimations.set(node, cleanup);
+    node.addEventListener('animationend', onEnd);
   }
 
   /**
