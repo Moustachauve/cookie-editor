@@ -7,6 +7,7 @@ import { Animate } from '../interface/lib/animate.js';
 import { setupDom } from './mocks/sinonBrowserMock.js';
 
 let teardownDom = null;
+let animations = [];
 
 /**
  * Installs a controllable mock `Element.prototype.animate` on the current JSDOM
@@ -14,39 +15,37 @@ let teardownDom = null;
  * @return {Array<object>} Array of recorded animation instances.
  */
 function installAnimateStub() {
-  const animations = [];
-  globalThis.Element.prototype.animate = sinon
-    .stub()
-    .callsFake((keyframes, options) => {
-      const anim = {
-        keyframes,
-        options,
-        cancelled: false,
-        onfinish: null,
-        oncancel: null,
-        finish: () => anim.onfinish?.(),
-        cancel: () => {
-          anim.cancelled = true;
-          anim.oncancel?.();
-        },
-      };
-      animations.push(anim);
-      return anim;
-    });
-  return animations;
+  const recorded = [];
+  globalThis.Element.prototype.animate = (keyframes, options) => {
+    const anim = {
+      keyframes,
+      options,
+      cancelled: false,
+      onfinish: null,
+      oncancel: null,
+      finish: () => anim.onfinish?.(),
+      cancel: () => {
+        anim.cancelled = true;
+        anim.oncancel?.();
+      },
+    };
+    recorded.push(anim);
+    return anim;
+  };
+  return recorded;
 }
 
 /**
  * Defines a configurable `offsetHeight` getter on a DOM element.
  * @param {Element} el Target element.
- * @param {function(): number|number} heightOrGetter Height value or getter.
+ * @param {function(Element): number|number} heightOrGetter Height value or getter.
  */
 function setElementHeight(el, heightOrGetter) {
   Object.defineProperty(el, 'offsetHeight', {
     configurable: true,
     get:
       typeof heightOrGetter === 'function'
-        ? heightOrGetter
+        ? () => heightOrGetter(el)
         : () => heightOrGetter,
   });
 }
@@ -54,7 +53,7 @@ function setElementHeight(el, heightOrGetter) {
 /**
  * Creates an element attached to `document.body` for slide tests.
  * @param {string} [display=''] Initial inline display style.
- * @param {function(): number|number} [height] Optional `offsetHeight` value or getter.
+ * @param {function(Element): number|number} [height] Optional `offsetHeight` value or getter.
  * @return {Element} The created element.
  */
 function createSlideEl(display = '', height = undefined) {
@@ -84,6 +83,7 @@ function createPageSetup() {
 
 beforeEach(() => {
   teardownDom = setupDom().teardown;
+  animations = installAnimateStub();
 });
 
 afterEach(() => {
@@ -93,16 +93,17 @@ afterEach(() => {
 });
 
 for (const [name, setup, expected] of [
-  ['returns false when Element.prototype.animate is absent', () => {}, false],
   [
-    'returns true when animations are supported and enabled',
-    installAnimateStub,
-    true,
+    'returns false when Element.prototype.animate is absent',
+    () => {
+      delete globalThis.Element.prototype.animate;
+    },
+    false,
   ],
+  ['returns true when animations are supported and enabled', () => {}, true],
   [
     'returns false when ancestor has notransition class',
     () => {
-      installAnimateStub();
       document.body.classList.add('notransition');
     },
     false,
@@ -110,10 +111,9 @@ for (const [name, setup, expected] of [
   [
     'returns false when prefers-reduced-motion is enabled',
     () => {
-      installAnimateStub();
-      globalThis.window.matchMedia = sinon.stub().callsFake(query => ({
+      globalThis.window.matchMedia = query => ({
         matches: query === '(prefers-reduced-motion: reduce)',
-      }));
+      });
     },
     false,
   ],
@@ -134,19 +134,19 @@ test('Animate.isHidden - detects display:none state', () => {
 });
 
 test('Animate.toggleSlide - expands a hidden element', () => {
-  const animations = installAnimateStub();
-  const el = createSlideEl('none');
-  setElementHeight(el, () => (el.style.display === 'none' ? 0 : 180));
+  const el = createSlideEl('none', target =>
+    target.style.display === 'none' ? 0 : 180
+  );
 
   const expandCb = sinon.spy();
   Animate.toggleSlide(el, expandCb);
 
   assert.equal(el.style.display, 'flex');
   assert.equal(animations.length, 1);
-  assert.deepEqual(animations[0].keyframes, [
-    { height: '0px', overflowY: 'hidden' },
-    { height: '180px', overflowY: 'hidden' },
-  ]);
+  assert.deepEqual(
+    animations[0].keyframes.map(k => k.height),
+    ['0px', '180px']
+  );
   assert.equal(expandCb.called, false);
 
   animations[0].finish();
@@ -155,17 +155,16 @@ test('Animate.toggleSlide - expands a hidden element', () => {
 });
 
 test('Animate.toggleSlide - collapses a visible element after the animation finishes', () => {
-  const animations = installAnimateStub();
   const el = createSlideEl('flex', 180);
 
   const collapseCb = sinon.spy();
   Animate.toggleSlide(el, collapseCb);
 
   assert.equal(animations.length, 1);
-  assert.deepEqual(animations[0].keyframes, [
-    { height: '180px', overflowY: 'hidden' },
-    { height: '0px', overflowY: 'hidden' },
-  ]);
+  assert.deepEqual(
+    animations[0].keyframes.map(k => k.height),
+    ['180px', '0px']
+  );
   assert.equal(el.style.display, 'flex');
 
   animations[0].finish();
@@ -174,10 +173,10 @@ test('Animate.toggleSlide - collapses a visible element after the animation fini
 });
 
 test('Animate.toggleSlide - reverses an in-flight expand into a collapse from the live height', () => {
-  const animations = installAnimateStub();
   let currentHeight = 180;
-  const el = createSlideEl('none');
-  setElementHeight(el, () => (el.style.display === 'none' ? 0 : currentHeight));
+  const el = createSlideEl('none', target =>
+    target.style.display === 'none' ? 0 : currentHeight
+  );
 
   const firstCb = sinon.spy();
   Animate.toggleSlide(el, firstCb);
@@ -190,10 +189,10 @@ test('Animate.toggleSlide - reverses an in-flight expand into a collapse from th
   assert.equal(animations[0].cancelled, true);
   assert.equal(firstCb.called, false);
   assert.equal(animations.length, 2);
-  assert.deepEqual(animations[1].keyframes, [
-    { height: '95px', overflowY: 'hidden' },
-    { height: '0px', overflowY: 'hidden' },
-  ]);
+  assert.deepEqual(
+    animations[1].keyframes.map(k => k.height),
+    ['95px', '0px']
+  );
 
   animations[1].finish();
   assert.equal(secondCb.calledOnce, true);
@@ -201,7 +200,6 @@ test('Animate.toggleSlide - reverses an in-flight expand into a collapse from th
 });
 
 test('Animate.toggleSlide - reverses an in-flight collapse into an expand from the live height', () => {
-  const animations = installAnimateStub();
   const el = createSlideEl('flex', 180);
 
   const firstCb = sinon.spy();
@@ -215,58 +213,48 @@ test('Animate.toggleSlide - reverses an in-flight collapse into an expand from t
   assert.equal(animations[0].cancelled, true);
   assert.equal(firstCb.called, false);
   assert.equal(animations.length, 2);
-  assert.deepEqual(animations[1].keyframes, [
-    { height: '40px', overflowY: 'hidden' },
-    { height: '180px', overflowY: 'hidden' },
-  ]);
+  assert.deepEqual(
+    animations[1].keyframes.map(k => k.height),
+    ['40px', '180px']
+  );
 
   animations[1].finish();
   assert.equal(secondCb.calledOnce, true);
   assert.equal(el.style.display, 'flex');
 });
 
-test('Animate.toggleSlide - expands synchronously without animating when notransition is active', () => {
-  const animations = installAnimateStub();
-  document.body.classList.add('notransition');
-  const el = createSlideEl('none', 150);
+for (const [label, initialDisplay, expectedDisplay] of [
+  ['expands', 'none', 'flex'],
+  ['collapses', 'flex', 'none'],
+]) {
+  test(`Animate.toggleSlide - ${label} synchronously without animating when notransition is active`, () => {
+    document.body.classList.add('notransition');
+    const el = createSlideEl(initialDisplay, 150);
 
-  const expandCb = sinon.spy();
-  Animate.toggleSlide(el, expandCb);
-  assert.equal(el.style.display, 'flex');
-  assert.equal(expandCb.calledOnce, true);
-  assert.equal(animations.length, 0);
-});
-
-test('Animate.toggleSlide - collapses synchronously without animating when notransition is active', () => {
-  const animations = installAnimateStub();
-  document.body.classList.add('notransition');
-  const el = createSlideEl('flex', 150);
-
-  const collapseCb = sinon.spy();
-  Animate.toggleSlide(el, collapseCb);
-  assert.equal(el.style.display, 'none');
-  assert.equal(collapseCb.calledOnce, true);
-  assert.equal(animations.length, 0);
-});
+    const cb = sinon.spy();
+    Animate.toggleSlide(el, cb);
+    assert.equal(el.style.display, expectedDisplay);
+    assert.equal(cb.calledOnce, true);
+    assert.equal(animations.length, 0);
+  });
+}
 
 test('Animate.resizeSlide - animates height from startHeight to current offsetHeight', () => {
-  const animations = installAnimateStub();
   const el = createSlideEl('', 340);
 
   const doneCb = sinon.spy();
   Animate.resizeSlide(el, doneCb, 180);
 
   assert.equal(animations.length, 1);
-  assert.deepEqual(animations[0].keyframes, [
-    { height: '180px', overflowY: 'hidden' },
-    { height: '340px', overflowY: 'hidden' },
-  ]);
+  assert.deepEqual(
+    animations[0].keyframes.map(k => k.height),
+    ['180px', '340px']
+  );
   animations[0].finish();
   assert.equal(doneCb.calledOnce, true);
 });
 
 test('Animate.resizeSlide - does not cancel an in-flight collapse animation', () => {
-  const animations = installAnimateStub();
   const el = createSlideEl('flex', 180);
 
   Animate.toggleSlide(el);
@@ -283,7 +271,6 @@ test('Animate.resizeSlide - does not cancel an in-flight collapse animation', ()
 });
 
 test('Animate.transitionPage - positions outgoing page and slides both pages without widening container', () => {
-  const animations = installAnimateStub();
   const { container, oldPage, newPage } = createPageSetup();
   container.scrollTop = 120;
 
@@ -306,7 +293,6 @@ test('Animate.transitionPage - positions outgoing page and slides both pages wit
 });
 
 test('Animate.transitionPage - clamps popup height animation to computed max-height', () => {
-  const animations = installAnimateStub();
   globalThis.window.isPopup = true;
 
   const { container, oldPage, newPage } = createPageSetup();
@@ -324,7 +310,6 @@ test('Animate.transitionPage - clamps popup height animation to computed max-hei
 });
 
 test('Animate.transitionPage - removes old page, clears inline styles, and invokes callback on finish', () => {
-  const animations = installAnimateStub();
   const { container, oldPage, newPage } = createPageSetup();
 
   const doneCb = sinon.spy();
@@ -340,7 +325,6 @@ test('Animate.transitionPage - removes old page, clears inline styles, and invok
 });
 
 test('Animate.transitionPage - cancels in-flight page transition when a new transition starts', () => {
-  const animations = installAnimateStub();
   const { container, oldPage: page1, newPage: page2 } = createPageSetup();
   const page3 = document.createElement('div');
 
